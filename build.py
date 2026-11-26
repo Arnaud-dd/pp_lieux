@@ -1,7 +1,7 @@
 # Parisien Pressé — base de lieux (restos, commerces, culture…) d'Île-de-France pour la recherche par nom.
 # Source : OpenStreetMap (extrait Île-de-France de Geofabrik), © les contributeurs d'OpenStreetMap, licence ODbL.
 # Sortie (dossier site/, publié sur GitHub Pages) :
-#   index.json        {"v": date, "n": nombre de lieux, "k": [débuts de mots qui ont un fichier]}
+#   index.json        {"v": date, "n": nombre de lieux, "k": [débuts de mots qui ont un fichier], "s": [taille de chaque fichier en Ko]}
 #   p/<début>.json    [[nom, catégorie, lat, lon, adresse], …] : les lieux dont un mot du nom commence par <début>
 # Le téléphone charge index.json une fois, puis seulement le petit fichier des lettres tapées.
 import json, os, re, sys, time, unicodedata, subprocess
@@ -107,15 +107,16 @@ def main():
         for w in set(toks(p[0])): by[w[:2]].append((w, p))
     for k, items in by.items(): split(k, items, 2)
     os.makedirs(f"{OUT}/p", exist_ok=True)
-    tot = 0
+    tot = 0; sz = {}
     for k, items in files.items():
         uniq = []; ids = set()
         for w, p in items:
             if id(p) in ids: continue
             ids.add(id(p)); uniq.append(p)
-        s = json.dumps(uniq, ensure_ascii=False, separators=(",", ":")); tot += len(s.encode())
+        s = json.dumps(uniq, ensure_ascii=False, separators=(",", ":")); tot += len(s.encode()); sz[k] = len(s.encode())
         open(f"{OUT}/p/{k}.json", "w", encoding="utf-8").write(s)
-    idx = {"v": time.strftime("%Y-%m-%d"), "n": len(places), "k": sorted(files)}
+    # "s" : taille de chaque fichier en Ko, pour que l'appli charge le mot le moins lourd (« école jules ferry » → « jules »)
+    idx = {"v": time.strftime("%Y-%m-%d"), "n": len(places), "k": sorted(files), "s": [-(-sz[k] // 1000) for k in sorted(files)]}
     json.dump(idx, open(f"{OUT}/index.json", "w"), separators=(",", ":"))
     open(f"{OUT}/index.html", "w", encoding="utf-8").write(
         "<!doctype html><meta charset=utf-8><title>Lieux d'Île-de-France</title>"
