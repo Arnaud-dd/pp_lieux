@@ -3,6 +3,7 @@
 # Sortie (dossier site/, publié sur GitHub Pages) :
 #   index.json        {"v": date, "n": nombre de lieux, "k": [débuts de mots qui ont un fichier], "s": [taille de chaque fichier en Ko]}
 #   p/<début>.json    [[nom, catégorie, lat, lon, adresse], …] : les lieux dont un mot du nom commence par <début>
+#   c/<cat>/<x>-<y>.json  les lieux d'une catégorie dans un carré de ~2,8 km (+ cuisine pour les restos : [nom, cat, lat, lon, adresse, cuisine])
 # Le téléphone charge index.json une fois, puis seulement le petit fichier des lettres tapées.
 import json, os, re, sys, time, unicodedata, subprocess
 from collections import defaultdict
@@ -10,6 +11,7 @@ from collections import defaultdict
 PBF = sys.argv[1] if len(sys.argv) > 1 else "idf.osm.pbf"
 OUT = "site"
 IDF = (1.44, 48.12, 3.56, 49.24)
+TX, TY = 0.0375, 0.025   # carrés de la recherche par catégorie (≈ 2,8 km de côté)
 MAXF = 120_000          # octets : au-delà, le fichier est redécoupé (2 → 3 → 4 lettres)
 STOP = set("de du des la le les l d et au aux en sur sous a the of and chez".split())
 
@@ -73,7 +75,11 @@ def main():
             if not n or not (IDF[0] <= lon <= IDF[2] and IDF[1] <= lat <= IDF[3]): return
             t = {k: v for k, v in tags}
             c = cat_of(t)
-            if c: places.append([n.strip(), c, round(lat, 5), round(lon, 5), addr_of(t)])
+            if not c: return
+            p = [n.strip(), c, round(lat, 5), round(lon, 5), addr_of(t)]
+            cu = (t.get("cuisine") or "").lower().split(";")[0].strip()
+            if cu and c in ("resto", "fastfood"): p.append(cu)          # pizza, sushi, burger… (recherche « pizza près de moi »)
+            places.append(p)
         def node(self, n):
             if n.tags and n.location.valid(): self._add(n.tags, n.location.lon, n.location.lat)
         def way(self, w):
@@ -113,10 +119,21 @@ def main():
         for w, p in items:
             if id(p) in ids: continue
             ids.add(id(p)); uniq.append(p)
-        s = json.dumps(uniq, ensure_ascii=False, separators=(",", ":")); tot += len(s.encode()); sz[k] = len(s.encode())
+        s = json.dumps([p[:5] for p in uniq], ensure_ascii=False, separators=(",", ":")); tot += len(s.encode()); sz[k] = len(s.encode())
         open(f"{OUT}/p/{k}.json", "w", encoding="utf-8").write(s)
+    # recherche par catégorie (« boulangerie », « pizza » près d'un point) : un fichier par catégorie et par carré de ~2,8 × 2,8 km
+    #   c/<catégorie>/<x>-<y>.json, x = (lon - 1.44) / 0.0375, y = (lat - 48.12) / 0.025 (arrondis vers le bas)
+    cat = defaultdict(list)
+    for p in places: cat[(p[1], int((p[3] - IDF[0]) / TX), int((p[2] - IDF[1]) / TY))].append(p)
+    ctot = 0; cbig = []
+    for (c, x, y), L in cat.items():
+        os.makedirs(f"{OUT}/c/{c}", exist_ok=True)
+        s = json.dumps(L, ensure_ascii=False, separators=(",", ":")); ctot += len(s.encode()); cbig.append((len(s.encode()), f"{c}/{x}-{y}"))
+        open(f"{OUT}/c/{c}/{x}-{y}.json", "w", encoding="utf-8").write(s)
+    cbig = sorted(cbig, reverse=True)[:3]
+    print(f"catégories : {len(cat)} fichiers, {ctot/1e6:.1f} Mo ; plus gros : " + ", ".join(f"{k} {s/1e3:.0f} Ko" for s, k in cbig))
     # "s" : taille de chaque fichier en Ko, pour que l'appli charge le mot le moins lourd (« école jules ferry » → « jules »)
-    idx = {"v": time.strftime("%Y-%m-%d"), "n": len(places), "k": sorted(files), "s": [-(-sz[k] // 1000) for k in sorted(files)]}
+    idx = {"v": time.strftime("%Y-%m-%d"), "n": len(places), "k": sorted(files), "s": [-(-sz[k] // 1000) for k in sorted(files)], "t": [TX, TY]}
     json.dump(idx, open(f"{OUT}/index.json", "w"), separators=(",", ":"))
     open(f"{OUT}/index.html", "w", encoding="utf-8").write(
         "<!doctype html><meta charset=utf-8><title>Lieux d'Île-de-France</title>"
@@ -127,7 +144,8 @@ def main():
     print(f"{len(files)} fichiers, {tot/1e6:.1f} Mo ; plus gros : " + ", ".join(f"{k} {s/1e3:.0f} Ko" for s, k in big))
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         open(os.environ["GITHUB_STEP_SUMMARY"], "a").write(f"### Lieux publiés\n{len(places)} lieux · {len(files)} fichiers · {tot/1e6:.1f} Mo · plus gros : "
-                                                           + ", ".join(f"« {k} » {s/1e3:.0f} Ko" for s, k in big) + "\n")
+                                                           + ", ".join(f"« {k} » {s/1e3:.0f} Ko" for s, k in big) + "\n"
+                                                           + f"\nCatégories : {len(cat)} fichiers · {ctot/1e6:.1f} Mo · plus gros : " + ", ".join(f"{k} {s/1e3:.0f} Ko" for s, k in cbig) + "\n")
 
 if __name__ == "__main__":
     main()
